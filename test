@@ -1,4 +1,4 @@
---// cdid_minigame_v2.lua
+ --// cdid_minigame_v2.lua
 --// CDID Minigame + WindUI (toggle start, pilih Menang/Kalah)
 
 local Players = game:GetService("Players")
@@ -22,6 +22,10 @@ local State = {
     Countdown = 0,
     Fade = "-",
     Status = "Idle",
+    ExitDelay = 12,             -- fallback maksimal (detik) kalau notifikasi ROUND STARTED tidak datang
+    ExitToken = 0,
+    ExitPending = 0,            -- token exit yang sedang menunggu
+    ExitSignal = 0,             -- diisi saat notifikasi ROUND STARTED masuk
 }
 
 --// WindUI
@@ -51,18 +55,22 @@ local function forceExitCar()
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     if not hum then return end
 
-    for _ = 1, 10 do
+    for _ = 1, 20 do
         if not hum.SeatPart and not hum.Sit then break end
 
         local seat = hum.SeatPart
         if seat then
-            local weld = seat:FindFirstChild("SeatWeld")
-            if weld then weld:Destroy() end
+            for _, obj in ipairs(seat:GetChildren()) do
+                if obj:IsA("Weld") or obj:IsA("WeldConstraint") then
+                    if obj.Name == "SeatWeld" then obj:Destroy() end
+                end
+            end
         end
 
         hum.Sit = false
+        hum.Jump = true
         hum:ChangeState(Enum.HumanoidStateType.Jumping)
-        task.wait(0.15)
+        task.wait(0.2)
     end
 end
 
@@ -87,6 +95,7 @@ end
 local countdownToken = 0
 local function resetState()
     countdownToken += 1
+    State.ExitToken += 1
     State.Entered = false
     State.Running = false
     State.Round = 0
@@ -117,6 +126,16 @@ MainTab:Input({
         if text and text ~= "" then
             State.CarName = text
         end
+    end,
+})
+
+MainTab:Slider({
+    Title = "Fallback Turun (detik)",
+    Desc = "Turun saat notifikasi ROUND STARTED masuk. Kalau tidak ada, turun setelah detik ini.",
+    Value = { Min = 0, Max = 30, Default = 12 },
+    Step = 1,
+    Callback = function(value)
+        State.ExitDelay = tonumber(value) or 12
     end,
 })
 
@@ -152,13 +171,37 @@ MinigameRemote.OnClientEvent:Connect(function(action, arg1)
         State.Running = true
         State.Status = "Minigame berjalan"
         if State.Mode == "Kalah" then
-            State.Status = "Kalah: keluar dari mobil"
-            task.spawn(forceExitCar)
+            State.ExitToken += 1
+            local myExit = State.ExitToken
+
+            State.ExitPending = myExit
+
+            task.spawn(function()
+                local deadline = os.clock() + State.ExitDelay
+                while os.clock() < deadline do
+                    if not State.Enabled or State.Mode ~= "Kalah" or myExit ~= State.ExitToken then return end
+                    if State.ExitSignal == myExit then break end
+                    State.Status = "Kalah: menunggu ronde mulai (maks " .. math.ceil(deadline - os.clock()) .. " dtk)"
+                    refreshUI()
+                    task.wait(0.25)
+                end
+
+                if not State.Enabled or State.Mode ~= "Kalah" or myExit ~= State.ExitToken then return end
+                State.Status = "Kalah: keluar dari mobil"
+                refreshUI()
+                forceExitCar()
+            end)
         end
     elseif action == "FadeIn" then
         State.Fade = "FadeIn"
     elseif action == "UPDATE_ROUND" then
         State.Round = tonumber(arg1) or State.Round
+    elseif action == "UPDATE_NOTIFICATION" then
+        local n = typeof(arg1) == "string" and arg1:match("ROUND%s+(%d+)%s+STARTED")
+        if n then
+            State.Round = tonumber(n) or State.Round
+            State.ExitSignal = State.ExitPending
+        end
     end
 
     refreshUI()
