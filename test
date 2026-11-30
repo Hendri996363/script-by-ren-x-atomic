@@ -1,0 +1,195 @@
+--// cdid_minigame_v2.lua
+--// CDID Minigame + WindUI (toggle start, pilih Menang/Kalah)
+
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local LocalPlayer = Players.LocalPlayer
+
+--// Remotes
+local RemoteFolder = RS:WaitForChild("NetworkContainer"):WaitForChild("RemoteEvents")
+local MinigamesRemote = RemoteFolder:WaitForChild("Minigames")
+local MinigameRemote = RemoteFolder:WaitForChild("Minigame")
+local MinigameUIStarter = RemoteFolder:WaitForChild("MinigameUIStarter")
+
+--// State
+local State = {
+    Enabled = false,            -- toggle start
+    Mode = "Menang",            -- "Menang" / "Kalah"
+    CarName = "2021Avanza15CVT",
+    Entered = false,            -- Enter cukup 1x per sesi toggle
+    Running = false,            -- true setelah FadeOut (alur mulai)
+    Round = 0,
+    Countdown = 0,
+    Fade = "-",
+    Status = "Idle",
+}
+
+--// WindUI
+local WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+
+local Window = WindUI:CreateWindow({
+    Title = "CDID Minigame",
+    Icon = "gamepad-2",
+    Author = "Ar Zero",
+    Folder = "CDIDMinigame",
+    Size = UDim2.fromOffset(520, 420),
+    Theme = "Dark",
+})
+
+local MainTab = Window:Tab({ Title = "Main", Icon = "play" })
+local StatusTab = Window:Tab({ Title = "Status", Icon = "activity" })
+
+--// Helpers
+local function notify(title, content)
+    pcall(function()
+        WindUI:Notify({ Title = title, Content = content, Duration = 3 })
+    end)
+end
+
+local function forceExitCar()
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hum then return end
+
+    for _ = 1, 10 do
+        if not hum.SeatPart and not hum.Sit then break end
+
+        local seat = hum.SeatPart
+        if seat then
+            local weld = seat:FindFirstChild("SeatWeld")
+            if weld then weld:Destroy() end
+        end
+
+        hum.Sit = false
+        hum:ChangeState(Enum.HumanoidStateType.Jumping)
+        task.wait(0.15)
+    end
+end
+
+--// Status Tab
+local RoundInfo = StatusTab:Paragraph({ Title = "Ronde Saat Ini", Desc = "0" })
+local StatusInfo = StatusTab:Paragraph({ Title = "Status", Desc = "Idle" })
+local CountdownInfo = StatusTab:Paragraph({ Title = "Mulai Dalam", Desc = "-" })
+local ModeInfo = StatusTab:Paragraph({ Title = "Mode / Fade", Desc = "Menang / -" })
+
+local function setDesc(element, text)
+    pcall(function() element:SetDesc(text) end)
+end
+
+local function refreshUI()
+    setDesc(RoundInfo, tostring(State.Round))
+    setDesc(StatusInfo, State.Status)
+    setDesc(CountdownInfo, State.Countdown > 0 and (State.Countdown .. " detik") or "-")
+    setDesc(ModeInfo, State.Mode .. " / " .. State.Fade)
+end
+
+--// Reset state
+local countdownToken = 0
+local function resetState()
+    countdownToken += 1
+    State.Entered = false
+    State.Running = false
+    State.Round = 0
+    State.Countdown = 0
+    State.Fade = "-"
+    State.Status = "Idle"
+    refreshUI()
+end
+
+--// Main Tab
+MainTab:Dropdown({
+    Title = "Mau Menang / Kalah",
+    Desc = "Menang = diam. Kalah = paksa turun dari mobil saat FadeOut.",
+    Values = { "Menang", "Kalah" },
+    Value = "Menang",
+    Callback = function(value)
+        State.Mode = value
+        refreshUI()
+    end,
+})
+
+MainTab:Input({
+    Title = "Nama Mobil",
+    Desc = "Dipakai saat Enter minigame",
+    Value = State.CarName,
+    Placeholder = "2021Avanza15CVT",
+    Callback = function(text)
+        if text and text ~= "" then
+            State.CarName = text
+        end
+    end,
+})
+
+MainTab:Toggle({
+    Title = "Start Minigame",
+    Desc = "ON = Enter 1x lalu auto jalan. OFF = berhenti dan reset.",
+    Value = false,
+    Callback = function(value)
+        State.Enabled = value
+
+        if value then
+            if not State.Entered then
+                State.Entered = true
+                State.Status = "Enter terkirim, menunggu mulai"
+                MinigamesRemote:FireServer("Enter", State.CarName)
+                notify("Minigame", "Enter dikirim: " .. State.CarName)
+            end
+        else
+            resetState()
+            notify("Minigame", "Dimatikan")
+        end
+
+        refreshUI()
+    end,
+})
+
+--// Listener: Minigame (FadeOut = alur mulai, FadeIn, UPDATE_ROUND)
+MinigameRemote.OnClientEvent:Connect(function(action, arg1)
+    if not State.Enabled then return end
+
+    if action == "FadeOut" then
+        State.Fade = "FadeOut"
+        State.Running = true
+        State.Status = "Minigame berjalan"
+        if State.Mode == "Kalah" then
+            State.Status = "Kalah: keluar dari mobil"
+            task.spawn(forceExitCar)
+        end
+    elseif action == "FadeIn" then
+        State.Fade = "FadeIn"
+    elseif action == "UPDATE_ROUND" then
+        State.Round = tonumber(arg1) or State.Round
+    end
+
+    refreshUI()
+end)
+
+--// Listener: MinigameUIStarter (hitung mundur sebelum mulai)
+MinigameUIStarter.OnClientEvent:Connect(function(message)
+    if not State.Enabled then return end
+    if typeof(message) ~= "string" then return end
+
+    local seconds = tonumber(message:match("(%d+)"))
+    if not seconds then return end
+
+    countdownToken += 1
+    local myToken = countdownToken
+    State.Countdown = seconds
+    State.Status = message
+    refreshUI()
+
+    task.spawn(function()
+        while State.Countdown > 0 and myToken == countdownToken and State.Enabled do
+            task.wait(1)
+            if myToken ~= countdownToken then return end
+            State.Countdown -= 1
+            if State.Countdown <= 0 and not State.Running then
+                State.Status = "Menunggu FadeOut (mulai)"
+            end
+            refreshUI()
+        end
+    end)
+end)
+
+refreshUI()
+notify("CDID Minigame", "Script aktif")
