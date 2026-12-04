@@ -53,6 +53,28 @@ local MinigameRemote
 local MinigameUIStarter
 local EnterRemote
 
+local function locateRemote(name)
+    local container = ReplicatedStorage:FindFirstChild("NetworkContainer")
+    local events = container and container:FindFirstChild("RemoteEvents")
+    local direct = events and events:FindFirstChild(name)
+    if direct then return direct end
+    -- Fallback hanya untuk kasus folder dibuat terlambat/berubah parent.
+    return ReplicatedStorage:FindFirstChild(name, true)
+end
+
+local function waitForEnterRemote(timeout)
+    local deadline = os.clock() + (timeout or 30)
+    repeat
+        local remote = locateRemote("Minigames")
+        if remote then
+            EnterRemote = remote
+            return remote
+        end
+        task.wait(0.25)
+    until os.clock() >= deadline
+    return nil
+end
+
 local function resolveRemotes(timeout)
     timeout = timeout or 10
     local deadline = os.clock() + timeout
@@ -206,17 +228,23 @@ end
 
 local function sendEnterOnce()
     if State.EnterSent then return true end
-    -- Listener Minigame boleh terlambat; Enter hanya membutuhkan Minigames.
-    if not EnterRemote then resolveRemotes(10) end
-    if not EnterRemote or not EnterRemote:IsA("RemoteEvent") then
-        Notify("CDID Minigame", "RemoteEvents.Minigames tidak ditemukan")
+    State.LastEvent = "Menunggu RemoteEvents.Minigames"
+    refreshStatus()
+    local remote = EnterRemote or waitForEnterRemote(30)
+    if not remote or not remote:IsA("RemoteEvent") then
+        State.LastEvent = "Remote Enter belum ditemukan; akan dicoba lagi"
+        refreshStatus()
+        Notify("CDID Minigame", "Remote Enter belum siap; toggle tetap aktif")
         return false
     end
+    EnterRemote = remote
     local ok, err = pcall(function()
-        EnterRemote:FireServer("Enter", "2021Avanza15CVT")
+        remote:FireServer("Enter", "2021Avanza15CVT")
     end)
     if not ok then
-        Notify("CDID Minigame", "Enter gagal: " .. tostring(err))
+        State.LastEvent = "Enter gagal: " .. tostring(err)
+        refreshStatus()
+        Notify("CDID Minigame", "Enter gagal, toggle tetap aktif")
         return false
     end
     State.EnterSent = true
@@ -224,9 +252,8 @@ local function sendEnterOnce()
     refreshStatus()
     Notify("CDID Minigame", "Enter berhasil, menunggu countdown")
     task.spawn(function()
-        local tries = 0
-        while State.Running and not MinigameRemote and tries < 60 do
-            tries += 1
+        -- Listener boleh muncul kapan saja; tetap cari selama toggle aktif.
+        while State.Running and not MinigameRemote do
             resolveRemotes(1)
             if MinigameRemote then
                 bindListeners()
@@ -236,6 +263,16 @@ local function sendEnterOnce()
         end
     end)
     return true
+end
+
+local function startEnterRetry()
+    task.spawn(function()
+        -- Tidak ada batas percobaan. Toggle tetap aktif dan alur menunggu remote.
+        while State.Running and not State.EnterSent do
+            if sendEnterOnce() then return end
+            task.wait(2)
+        end
+    end)
 end
 
 local ControlTab = Window:Tab({Title = "MINIGAME", Icon = "gamepad-2", Border = true})
@@ -268,13 +305,9 @@ StartToggle = ControlSection:Toggle({
             State.Countdown = "Menunggu MinigameUIStarter"
             State.LastEvent = "Mencari remote CDID"
             refreshStatus()
-            resolveRemotes(10)
-            if not EnterRemote or not bindListeners() or not sendEnterOnce() then
-                State.Running = false
-                State.Started = false
-                if StartToggle then pcall(function() StartToggle:Set(false) end) end
-                refreshStatus()
-            end
+            resolveRemotes(2)
+            bindListeners()
+            startEnterRetry()
         else
             State.Running = false
             State.Started = false
