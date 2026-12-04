@@ -5,7 +5,23 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local VirtualInputManager = game:GetService("VirtualInputManager")
+local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
+local AntiAFKEnabled = true
+
+-- Bersihkan koneksi Anti-AFK lama saat script di-execute ulang.
+pcall(function()
+    if getgenv().CDID_MINIGAME_ANTI_AFK_CONNECTION then
+        getgenv().CDID_MINIGAME_ANTI_AFK_CONNECTION:Disconnect()
+    end
+end)
+getgenv().CDID_MINIGAME_ANTI_AFK_CONNECTION = LocalPlayer.Idled:Connect(function()
+    if not AntiAFKEnabled then return end
+    pcall(function()
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton2(Vector2.new(0, 0))
+    end)
+end)
 
 local function loadWindUI()
     local urls = {
@@ -112,10 +128,11 @@ local State = {
     LastEvent = "Belum ada event",
     ResultMode = "Menang",
     DismountCount = 0,
-    DelaySeconds = 20,
+    DelaySeconds = 3,
     AwaitFadeIn = false,
     ActionDone = false,
     MaxRounds = 5,
+    Restarting = false,
 }
 
 local Connections = {}
@@ -142,18 +159,24 @@ end
 
 local StatusTab = Window:Tab({Title = "STATUS", Icon = "activity", Border = true})
 local StatusSection = StatusTab:Section({Title = "CDID Minigame Status", Box = true, BoxBorder = true, Opened = true})
-local StatusState = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "State", Content = "Stopped"}) or nil
+local StatusState = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "Status", Content = "Berhenti"}) or nil
 local StatusRound = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "Ronde Saat Ini", Content = "0"}) or nil
-local StatusCountdown = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "Countdown", Content = State.Countdown}) or nil
-local StatusEvent = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "Event Terakhir", Content = State.LastEvent}) or nil
-local StatusDismount = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "Forced Dismount", Content = "0"}) or nil
 
 local function refreshStatus()
-    statusSet(StatusState, "State", State.Running and (State.AwaitFadeIn and "Waiting for FadeIn" or (State.Started and "Delay after FadeIn" or "Waiting for Enter")) or "Stopped")
+    local statusText
+    if not State.Running then
+        statusText = "Berhenti"
+    elseif State.Restarting then
+        statusText = "Menyiapkan siklus baru"
+    elseif State.AwaitFadeIn then
+        statusText = "Menunggu permainan dimulai"
+    elseif State.Started then
+        statusText = "Menjalankan ronde"
+    else
+        statusText = "Menyiapkan permainan"
+    end
+    statusSet(StatusState, "Status", statusText)
     statusSet(StatusRound, "Ronde Saat Ini", tostring(State.CurrentRound))
-    statusSet(StatusCountdown, "Countdown", tostring(State.Countdown))
-    statusSet(StatusEvent, "Event Terakhir", tostring(State.LastEvent))
-    statusSet(StatusDismount, "Forced Dismount", tostring(State.DismountCount))
 end
 
 local function getHumanoid()
@@ -226,7 +249,7 @@ local function runAfterFadeInDelay()
     local finishAt = os.clock() + delaySeconds
     while State.Running and os.clock() < finishAt do
         local left = math.max(0, math.ceil(finishAt - os.clock()))
-        State.Countdown = "Aksi setelah FadeIn dalam " .. tostring(left) .. " detik"
+        State.Countdown = "Aksi dalam " .. tostring(left) .. " detik"
         State.LastEvent = "FadeIn diterima; delay aktif"
         refreshStatus()
         task.wait(0.25)
@@ -255,8 +278,8 @@ end
 
 local function watchFadeInThenStartDelay()
     State.AwaitFadeIn = true
-    State.LastEvent = "Menunggu countdown / FadeIn"
-    State.Countdown = "Menunggu MinigameUIStarter"
+    State.LastEvent = "Menunggu permainan dimulai"
+    State.Countdown = "Menunggu permainan"
     refreshStatus()
 
     while State.Running and not MinigameRemote do
@@ -272,7 +295,15 @@ local function watchFadeInThenStartDelay()
         State.LastEvent = eventName
 
         if eventName == "UPDATE_ROUND" then
-            State.CurrentRound = tonumber(value) or State.CurrentRound
+            local incomingRound = tonumber(value) or 0
+            if incomingRound >= (State.MaxRounds + 1) then
+                State.LastEvent = "Siklus selesai"
+                State.Restarting = true
+                refreshStatus()
+                if restartCycle then task.spawn(restartCycle) end
+                return
+            end
+            State.CurrentRound = incomingRound > 0 and incomingRound or State.CurrentRound
             State.ActionDone = false
             State.AwaitFadeIn = true
             State.Started = false
@@ -414,6 +445,7 @@ local function startEnterRetry()
 end
 
 restartCycle = function()
+    if State.Restarting == false then State.Restarting = true end
     task.wait(1)
     if not State.Running then return end
     disconnectAll()
@@ -422,6 +454,7 @@ restartCycle = function()
     State.AwaitFadeIn = false
     State.ActionDone = false
     State.CurrentRound = 0
+    State.Restarting = false
     State.Countdown = "Memulai siklus baru"
     State.LastEvent = "Restart: mencari Enter"
     refreshStatus()
@@ -433,7 +466,7 @@ local ControlSection = ControlTab:Section({Title = "CDID Minigame Control", Box 
 
 ControlSection:Dropdown({
     Title = "Pilih Hasil",
-    Content = "Tunggu FadeIn, lalu delay 20 detik; Kalah input Space dan turun.",
+    Content = "Tunggu FadeIn, lalu delay 3 detik; Kalah input Space dan turun.",
     Values = {"Menang", "Kalah"},
     Value = "Menang",
     Callback = function(value)
@@ -447,12 +480,22 @@ ControlSection:Dropdown({
 
 ControlSection:Slider({
     Title = "Delay Sebelum Aksi",
-    Content = "Default 20 detik setelah Enter berhasil.",
-    Value = {Min = 1, Max = 60, Default = 20},
+    Content = "Default 3 detik setelah permainan dimulai.",
+    Value = {Min = 1, Max = 60, Default = 3},
     Step = 1,
     Callback = function(value)
-        State.DelaySeconds = math.clamp(tonumber(value) or 20, 1, 60)
+        State.DelaySeconds = math.clamp(tonumber(value) or 3, 1, 60)
         Notify("CDID Minigame", "Delay: " .. tostring(State.DelaySeconds) .. " detik")
+    end,
+})
+
+ControlSection:Toggle({
+    Title = "Anti-AFK",
+    Content = "Aktif otomatis saat script dijalankan.",
+    Value = true,
+    Callback = function(enabled)
+        AntiAFKEnabled = enabled == true
+        Notify("CDID Minigame", AntiAFKEnabled and "Anti-AFK aktif" or "Anti-AFK nonaktif")
     end,
 })
 
@@ -467,6 +510,7 @@ StartToggle = ControlSection:Toggle({
             State.Started = false
             State.AwaitFadeIn = false
             State.ActionDone = false
+            State.Restarting = false
             State.CurrentRound = 0
             State.Countdown = "Menunggu MinigameUIStarter"
             State.LastEvent = "Mencari remote CDID"
@@ -478,6 +522,7 @@ StartToggle = ControlSection:Toggle({
             State.Started = false
             State.AwaitFadeIn = false
             State.ActionDone = false
+            State.Restarting = false
             State.EnterSent = false
             disconnectAll()
             State.LastEvent = "Stopped"
@@ -488,12 +533,40 @@ StartToggle = ControlSection:Toggle({
     end,
 })
 
-ControlSection:Paragraph({Title = "Kendaraan Enter", Content = "2021Avanza15CVT"})
-ControlSection:Paragraph({Title = "Urutan", Content = "Enter sekali → tunggu FadeIn → delay 20 detik → Space/force dismount bila Kalah"})
+local BuyAvanzaDebounce = false
+ControlSection:Button({
+    Title = "One Tap Only - Buy Avanza",
+    Content = "Membeli 2021Avanza15CVT satu kali per tap.",
+    Callback = function()
+        if BuyAvanzaDebounce then
+            Notify("CDID Minigame", "Tunggu sebentar sebelum tap berikutnya")
+            return
+        end
+        BuyAvanzaDebounce = true
+        task.delay(1.5, function() BuyAvanzaDebounce = false end)
+        local dealership
+        pcall(function()
+            local container = ReplicatedStorage:WaitForChild("NetworkContainer", 5)
+            local functions = container and container:WaitForChild("RemoteFunctions", 5)
+            dealership = functions and functions:WaitForChild("Dealership", 5)
+        end)
+        if not dealership or not dealership:IsA("RemoteFunction") then
+            Notify("CDID Minigame", "Remote dealer belum tersedia")
+            return
+        end
+        local ok, result = pcall(function()
+            return dealership:InvokeServer("Buy", "2021Avanza15CVT", "White", "Toyota")
+        end)
+        Notify("CDID Minigame", ok and "Request buy Avanza terkirim" or "Buy Avanza gagal: " .. tostring(result))
+    end,
+})
 
-local InfoSection = StatusTab:Section({Title = "Mode Aktif", Box = true, BoxBorder = true, Opened = true})
-InfoSection:Paragraph({Title = "Siklus", Content = "5 ronde selesai → Enter dikirim ulang dan alur dimulai dari awal"})
-InfoSection:Paragraph({Title = "Pilihan", Content = "Menang: diam | Kalah: force dismount setelah FadeIn + delay"})
+ControlSection:Paragraph({
+    Title = "Syarat Mini Game",
+    Content = "Wajib 6 orang: 1 orang pilih Menang dan 5 orang pilih Kalah. Komposisi ini harus terpenuhi agar alur mini game berjalan.",
+})
+ControlSection:Paragraph({Title = "Kendaraan Enter", Content = "2021Avanza15CVT"})
+ControlSection:Paragraph({Title = "Urutan", Content = "Enter sekali → tunggu mulai → delay 3 detik → aksi sesuai pilihan"})
 
 refreshStatus()
 Notify("CDID Minigame", "GUI berhasil dimuat")
