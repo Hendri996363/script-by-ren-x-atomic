@@ -4,6 +4,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local VirtualInputManager = game:GetService("VirtualInputManager")
 local LocalPlayer = Players.LocalPlayer
 
 local function loadWindUI()
@@ -111,6 +112,9 @@ local State = {
     LastEvent = "Belum ada event",
     ResultMode = "Menang",
     DismountCount = 0,
+    DelaySeconds = 20,
+    AwaitFadeIn = false,
+    ActionDone = false,
 }
 
 local Connections = {}
@@ -143,7 +147,7 @@ local StatusEvent = type(StatusSection.Paragraph) == "function" and StatusSectio
 local StatusDismount = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "Forced Dismount", Content = "0"}) or nil
 
 local function refreshStatus()
-    statusSet(StatusState, "State", State.Running and (State.Started and "Running" or "Waiting for ROUND STARTED") or "Stopped")
+    statusSet(StatusState, "State", State.Running and (State.AwaitFadeIn and "Waiting for FadeIn" or (State.Started and "Delay after FadeIn" or "Waiting for Enter")) or "Stopped")
     statusSet(StatusRound, "Ronde Saat Ini", tostring(State.CurrentRound))
     statusSet(StatusCountdown, "Countdown", tostring(State.Countdown))
     statusSet(StatusEvent, "Event Terakhir", tostring(State.LastEvent))
@@ -194,6 +198,77 @@ local function forceDismountRepeated()
     if didDismount then
         Notify("CDID Minigame", "Mode kalah: dipaksa turun saat ronde dimulai")
     end
+end
+
+local function pressSpace()
+    local sent = false
+    pcall(function()
+        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
+        task.wait(0.08)
+        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Space, false, game)
+        sent = true
+    end)
+    if not sent and type(keypress) == "function" and type(keyrelease) == "function" then
+        pcall(function()
+            keypress(32)
+            task.wait(0.08)
+            keyrelease(32)
+            sent = true
+        end)
+    end
+    return sent
+end
+
+local function runAfterFadeInDelay()
+    local delaySeconds = math.max(0, tonumber(State.DelaySeconds) or 20)
+    local finishAt = os.clock() + delaySeconds
+    while State.Running and os.clock() < finishAt do
+        local left = math.max(0, math.ceil(finishAt - os.clock()))
+        State.Countdown = "Aksi setelah FadeIn dalam " .. tostring(left) .. " detik"
+        State.LastEvent = "FadeIn diterima; delay aktif"
+        refreshStatus()
+        task.wait(0.25)
+    end
+    if not State.Running or State.ActionDone then return end
+    State.ActionDone = true
+    if State.ResultMode == "Kalah" then
+        State.LastEvent = "Delay selesai: input Space"
+        refreshStatus()
+        pressSpace()
+        task.wait(0.12)
+        forceDismountRepeated()
+    else
+        State.LastEvent = "Delay selesai: mode Menang, tidak ada aksi"
+        State.Countdown = "Selesai"
+        refreshStatus()
+        Notify("CDID Minigame", "Mode Menang: tidak melakukan apa-apa")
+    end
+end
+
+local function watchFadeInThenStartDelay()
+    State.AwaitFadeIn = true
+    State.LastEvent = "Menunggu Minigame FadeIn"
+    State.Countdown = "Menunggu FadeIn"
+    refreshStatus()
+
+    while State.Running and not MinigameRemote do
+        resolveRemotes(1)
+        if not MinigameRemote then task.wait(0.5) end
+    end
+    if not State.Running or not MinigameRemote then return end
+
+    local connection
+    connection = MinigameRemote.OnClientEvent:Connect(function(action)
+        if not State.Running or not State.AwaitFadeIn then return end
+        if tostring(action) ~= "FadeIn" or State.ActionDone then return end
+        State.AwaitFadeIn = false
+        State.Started = true
+        State.LastEvent = "FadeIn diterima; memulai delay"
+        State.Countdown = "Delay 20 detik dimulai"
+        refreshStatus()
+        task.spawn(runAfterFadeInDelay)
+    end)
+    table.insert(Connections, connection)
 end
 
 local function parseCountdown(text)
@@ -275,21 +350,12 @@ local function sendEnterOnce()
     State.LastEvent = "Enter dikirim sekali"
     refreshStatus()
     Notify("CDID Minigame", "Enter berhasil, menunggu countdown")
-    task.spawn(function()
-        -- Listener boleh muncul kapan saja; tetap cari selama toggle aktif.
-        while State.Running and not MinigameRemote do
-            resolveRemotes(1)
-            if MinigameRemote then
-                bindListeners()
-                break
-            end
-            task.wait(0.5)
-        end
-    end)
     return true
 end
 
 local function startEnterRetry()
+    -- Pasang listener lebih dulu supaya FadeIn dari Enter tidak terlewat.
+    task.spawn(watchFadeInThenStartDelay)
     task.spawn(function()
         -- Tidak ada batas percobaan. Toggle tetap aktif dan alur menunggu remote.
         while State.Running and not State.EnterSent do
@@ -304,7 +370,7 @@ local ControlSection = ControlTab:Section({Title = "CDID Minigame Control", Box 
 
 ControlSection:Dropdown({
     Title = "Pilih Hasil",
-    Content = "Menang tidak melakukan apa-apa; Kalah turun saat UPDATE_NOTIFICATION ROUND X STARTED.",
+    Content = "Tunggu FadeIn, lalu delay 20 detik; Kalah input Space dan turun.",
     Values = {"Menang", "Kalah"},
     Value = "Menang",
     Callback = function(value)
@@ -316,25 +382,39 @@ ControlSection:Dropdown({
     end,
 })
 
+ControlSection:Slider({
+    Title = "Delay Sebelum Aksi",
+    Content = "Default 20 detik setelah Enter berhasil.",
+    Value = {Min = 1, Max = 60, Default = 20},
+    Step = 1,
+    Callback = function(value)
+        State.DelaySeconds = math.clamp(tonumber(value) or 20, 1, 60)
+        Notify("CDID Minigame", "Delay: " .. tostring(State.DelaySeconds) .. " detik")
+    end,
+})
+
 local StartToggle
 StartToggle = ControlSection:Toggle({
     Title = "Start CDID Minigame",
-    Content = "Listener dipasang sebelum remote Enter dikirim.",
+    Content = "Enter sekali, tunggu delay, lalu jalankan aksi sesuai mode.",
     Value = false,
     Callback = function(on)
         if on then
             State.Running = true
             State.Started = false
+            State.AwaitFadeIn = false
+            State.ActionDone = false
             State.CurrentRound = 0
             State.Countdown = "Menunggu MinigameUIStarter"
             State.LastEvent = "Mencari remote CDID"
             refreshStatus()
             resolveRemotes(2)
-            bindListeners()
             startEnterRetry()
         else
             State.Running = false
             State.Started = false
+            State.AwaitFadeIn = false
+            State.ActionDone = false
             State.EnterSent = false
             disconnectAll()
             State.LastEvent = "Stopped"
@@ -346,7 +426,7 @@ StartToggle = ControlSection:Toggle({
 })
 
 ControlSection:Paragraph({Title = "Kendaraan Enter", Content = "2021Avanza15CVT"})
-ControlSection:Paragraph({Title = "Urutan", Content = "Enter sekali → countdown → UPDATE_NOTIFICATION ROUND X STARTED → baca ronde"})
+ControlSection:Paragraph({Title = "Urutan", Content = "Enter sekali → tunggu FadeIn → delay 20 detik → Space/force dismount bila Kalah"})
 
 local InfoSection = StatusTab:Section({Title = "Mode Aktif", Box = true, BoxBorder = true, Opened = true})
 InfoSection:Paragraph({Title = "Pilihan", Content = "Menang: diam | Kalah: force dismount saat ronde dimulai"})
