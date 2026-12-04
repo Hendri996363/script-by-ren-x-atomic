@@ -168,8 +168,8 @@ end
 
 local StatusTab = Window:Tab({Title = "STATUS", Icon = "activity", Border = true})
 local StatusSection = StatusTab:Section({Title = "CDID Minigame Status", Box = true, BoxBorder = true, Opened = true})
-local StatusState = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "Status", Content = "Berhenti"}) or nil
-local StatusRound = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "Ronde Saat Ini", Content = "0"}) or nil
+local StatusState = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "Status", Desc = "Berhenti"}) or nil
+local StatusRound = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "Ronde Saat Ini", Desc = "0"}) or nil
 
 local function refreshStatus()
     local statusText
@@ -545,11 +545,11 @@ StartToggle = ControlSection:Toggle({
 -- Penjelasan ditempatkan langsung di bawah toggle Start.
 ControlSection:Paragraph({
     Title = "WAJIB 6 PEMAIN",
-    Content = "1 ORANG PILIH MENANG + 5 ORANG PILIH KALAH",
+    Desc = "1 ORANG PILIH MENANG + 5 ORANG PILIH KALAH",
 })
 ControlSection:Paragraph({
     Title = "KOMPOSISI HARUS TERPENUHI",
-    Content = "Mini game hanya berjalan jika total 6 orang sudah lengkap.",
+    Desc = "Mini game hanya berjalan jika total 6 orang sudah lengkap.",
 })
 
 local BuyAvanzaDebounce = false
@@ -580,8 +580,8 @@ ControlSection:Button({
     end,
 })
 
-ControlSection:Paragraph({Title = "Kendaraan Enter", Content = "2021Avanza15CVT"})
-ControlSection:Paragraph({Title = "Urutan", Content = "Enter sekali → tunggu mulai → delay 3 detik → aksi sesuai pilihan"})
+ControlSection:Paragraph({Title = "Kendaraan Enter", Desc = "2021Avanza15CVT"})
+ControlSection:Paragraph({Title = "Urutan", Desc = "Enter sekali → tunggu mulai → delay 3 detik → aksi sesuai pilihan"})
 
 refreshStatus()
 Notify("CDID Minigame", "GUI berhasil dimuat")
