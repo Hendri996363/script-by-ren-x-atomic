@@ -1,0 +1,265 @@
+-- CDID MINIGAME WINDUI
+-- Standalone script: tidak mengubah DDS atau REN X SHADOW.
+-- Alur: Enter sekali -> baca countdown -> mulai saat FadeOut -> baca ronde.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local LocalPlayer = Players.LocalPlayer
+
+local function loadWindUI()
+    local urls = {
+        "https://github.com/Footagesus/WindUI/releases/latest/download/main.lua",
+        "https://raw.githubusercontent.com/Footagesus/WindUI/main/main.lua",
+    }
+    local lastError = "unknown error"
+    for _, url in ipairs(urls) do
+        local ok, result = pcall(function()
+            local source = game:HttpGet(url)
+            local chunk = loadstring(source)
+            if type(chunk) ~= "function" then error("WindUI source bukan loadable Lua") end
+            return chunk()
+        end)
+        if ok and type(result) == "table" and type(result.CreateWindow) == "function" then
+            return result
+        end
+        lastError = tostring(result)
+    end
+    error("WindUI gagal dimuat: " .. lastError)
+end
+
+local WindUI = loadWindUI()
+local Window = WindUI:CreateWindow({
+    Title = "CDID MINIGAME",
+    Icon = "gamepad-2",
+    Author = "REN X SHADOW",
+    Folder = "CDID_MINIGAME",
+    Size = UDim2.fromOffset(560, 430),
+    Transparent = true,
+    Theme = "Dark",
+    Resizable = true,
+    SideBarWidth = 180,
+    Acrylic = true,
+    HideSearchBar = false,
+    ScrollBarEnabled = true,
+})
+
+local function Notify(title, content)
+    pcall(function()
+        WindUI:Notify({Title = title, Content = content, Duration = 3})
+    end)
+end
+
+local MinigameRemote
+local MinigameUIStarter
+pcall(function()
+    local container = ReplicatedStorage:WaitForChild("NetworkContainer", 10)
+    local events = container and container:WaitForChild("RemoteEvents", 10)
+    MinigameRemote = events and events:WaitForChild("Minigame", 10)
+    MinigameUIStarter = events and events:WaitForChild("MinigameUIStarter", 10)
+end)
+
+local State = {
+    Running = false,
+    EnterSent = false,
+    Started = false,
+    CurrentRound = 0,
+    Countdown = "Belum ada countdown",
+    LastEvent = "Belum ada event",
+    ResultMode = "Menang",
+    DismountCount = 0,
+}
+
+local Connections = {}
+local function disconnectAll()
+    for i, conn in ipairs(Connections) do
+        pcall(function() conn:Disconnect() end)
+        Connections[i] = nil
+    end
+end
+
+local function statusSet(item, title, content)
+    if not item then return end
+    for _, method in ipairs({"Set", "SetDesc", "SetContent", "Update", "Refresh"}) do
+        local fn
+        pcall(function() fn = item[method] end)
+        if type(fn) == "function" then
+            if pcall(fn, item, {Title = title, Content = content}) or pcall(fn, item, content) then
+                return
+            end
+        end
+    end
+end
+
+local StatusTab = Window:Tab({Title = "STATUS", Icon = "activity", Border = true})
+local StatusSection = StatusTab:Section({Title = "CDID Minigame Status", Box = true, BoxBorder = true, Opened = true})
+local StatusState = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "State", Content = "Stopped"}) or nil
+local StatusRound = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "Ronde Saat Ini", Content = "0"}) or nil
+local StatusCountdown = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "Countdown", Content = State.Countdown}) or nil
+local StatusEvent = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "Event Terakhir", Content = State.LastEvent}) or nil
+local StatusDismount = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "Forced Dismount", Content = "0"}) or nil
+
+local function refreshStatus()
+    statusSet(StatusState, "State", State.Running and (State.Started and "Running" or "Waiting for FadeOut") or "Stopped")
+    statusSet(StatusRound, "Ronde Saat Ini", tostring(State.CurrentRound))
+    statusSet(StatusCountdown, "Countdown", tostring(State.Countdown))
+    statusSet(StatusEvent, "Event Terakhir", tostring(State.LastEvent))
+    statusSet(StatusDismount, "Forced Dismount", tostring(State.DismountCount))
+end
+
+local function getHumanoid()
+    local character = LocalPlayer.Character
+    return character and character:FindFirstChildOfClass("Humanoid")
+end
+
+local function forceDismount()
+    local humanoid = getHumanoid()
+    if not humanoid then return false end
+    local seat = humanoid.SeatPart
+    if seat then
+        pcall(function() seat:Sit(nil) end)
+    end
+    pcall(function() humanoid.Sit = false end)
+    pcall(function() humanoid.Jump = true end)
+    pcall(function() humanoid:ChangeState(Enum.HumanoidStateType.Jumping) end)
+    task.defer(function()
+        local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if root and seat and seat.Parent then
+            pcall(function() root.CFrame = seat.CFrame + seat.CFrame.RightVector * 5 + Vector3.new(0, 2, 0) end)
+        end
+    end)
+    State.DismountCount += 1
+    State.LastEvent = "Kalah: dipaksa turun dari kendaraan"
+    refreshStatus()
+    Notify("CDID Minigame", "Mode kalah aktif: turun dari kendaraan")
+    return true
+end
+
+local function parseCountdown(text)
+    local seconds = tostring(text):match("(%d+)%s*[Ss]econds")
+    if seconds then
+        State.Countdown = tostring(seconds) .. " detik"
+    else
+        State.Countdown = tostring(text)
+    end
+end
+
+local function bindListeners()
+    disconnectAll()
+    if not MinigameRemote then
+        Notify("CDID Minigame", "Remote Minigame tidak ditemukan")
+        return false
+    end
+
+    table.insert(Connections, MinigameRemote.OnClientEvent:Connect(function(action, value)
+        if not State.Running then return end
+        local eventName = tostring(action)
+        State.LastEvent = eventName
+        if eventName == "UPDATE_ROUND" then
+            State.CurrentRound = tonumber(value) or State.CurrentRound
+        elseif eventName == "FadeOut" then
+            State.Started = true
+            if State.ResultMode == "Kalah" then
+                task.defer(forceDismount)
+            end
+        elseif eventName == "FadeIn" then
+            State.Started = false
+            State.Countdown = "Ronde selesai / menunggu ronde berikutnya"
+        end
+        refreshStatus()
+    end))
+
+    if MinigameUIStarter then
+        table.insert(Connections, MinigameUIStarter.OnClientEvent:Connect(function(text)
+            if not State.Running then return end
+            State.LastEvent = "MinigameUIStarter"
+            parseCountdown(text)
+            refreshStatus()
+        end))
+    end
+    return true
+end
+
+local function sendEnterOnce()
+    if State.EnterSent then return true end
+    if not MinigameRemote then
+        Notify("CDID Minigame", "Remote Minigame tidak ditemukan")
+        return false
+    end
+    local container = ReplicatedStorage:FindFirstChild("NetworkContainer")
+    local events = container and container:FindFirstChild("RemoteEvents")
+    local enterRemote = events and events:FindFirstChild("Minigames")
+    if not enterRemote or not enterRemote:IsA("RemoteEvent") then
+        Notify("CDID Minigame", "Remote Minigames tidak ditemukan")
+        return false
+    end
+    local ok, err = pcall(function()
+        enterRemote:FireServer("Enter", "2021Avanza15CVT")
+    end)
+    if not ok then
+        Notify("CDID Minigame", "Enter gagal: " .. tostring(err))
+        return false
+    end
+    State.EnterSent = true
+    State.LastEvent = "Enter dikirim sekali"
+    refreshStatus()
+    Notify("CDID Minigame", "Enter berhasil, menunggu countdown")
+    return true
+end
+
+local ControlTab = Window:Tab({Title = "MINIGAME", Icon = "gamepad-2", Border = true})
+local ControlSection = ControlTab:Section({Title = "CDID Minigame Control", Box = true, BoxBorder = true, Opened = true})
+
+ControlSection:Dropdown({
+    Title = "Pilih Hasil",
+    Content = "Menang tidak melakukan apa-apa; Kalah memaksa turun saat FadeOut.",
+    Values = {"Menang", "Kalah"},
+    Value = "Menang",
+    Callback = function(value)
+        if type(value) == "table" then value = value[1] or value.Value or value.Title end
+        if value == "Menang" or value == "Kalah" then
+            State.ResultMode = value
+            Notify("CDID Minigame", "Mode dipilih: " .. value)
+        end
+    end,
+})
+
+local StartToggle
+StartToggle = ControlSection:Toggle({
+    Title = "Start CDID Minigame",
+    Content = "Listener dipasang sebelum remote Enter dikirim.",
+    Value = false,
+    Callback = function(on)
+        if on then
+            State.Running = true
+            State.Started = false
+            State.CurrentRound = 0
+            State.Countdown = "Menunggu MinigameUIStarter"
+            State.LastEvent = "Memasang listener"
+            refreshStatus()
+            if not bindListeners() or not sendEnterOnce() then
+                State.Running = false
+                State.Started = false
+                if StartToggle then pcall(function() StartToggle:Set(false) end) end
+                refreshStatus()
+            end
+        else
+            State.Running = false
+            State.Started = false
+            State.EnterSent = false
+            disconnectAll()
+            State.LastEvent = "Stopped"
+            State.Countdown = "Belum ada countdown"
+            refreshStatus()
+            Notify("CDID Minigame", "Dihentikan; Enter akan dikirim lagi saat start berikutnya")
+        end
+    end,
+})
+
+ControlSection:Paragraph({Title = "Kendaraan Enter", Content = "2021Avanza15CVT"})
+ControlSection:Paragraph({Title = "Urutan", Content = "Enter sekali → countdown → FadeOut → baca ronde"})
+
+local InfoSection = StatusTab:Section({Title = "Mode Aktif", Box = true, BoxBorder = true, Opened = true})
+InfoSection:Paragraph({Title = "Pilihan", Content = "Menang: diam | Kalah: force dismount saat FadeOut"})
+
+refreshStatus()
+Notify("CDID Minigame", "GUI berhasil dimuat")
