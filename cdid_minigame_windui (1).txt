@@ -581,8 +581,10 @@ ControlSection:Button({
     end,
 })
 
-ControlSection:Paragraph({Title = "Kendaraan Enter", Desc = "2021Avanza15CVT"})
-ControlSection:Paragraph({Title = "Urutan", Desc = "Enter sekali → tunggu mulai → delay 3 detik → aksi sesuai pilihan"})
+ControlSection:Paragraph({
+    Title = "Syarat Mini Game",
+    Desc = "Wajib 6 orang: 1 orang pilih Menang dan 5 orang pilih Kalah.",
+})
 
 refreshStatus()
 Notify("CDID Minigame", "GUI berhasil dimuat")
