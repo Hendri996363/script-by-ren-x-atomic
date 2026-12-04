@@ -297,12 +297,43 @@ local function runAfterFadeInDelay()
     end
 end
 
+local parseCountdown
+
 local function watchFadeInThenStartDelay()
     State.AwaitFadeIn = true
     State.LastEvent = "Menunggu permainan dimulai"
     State.Countdown = "Menunggu permainan"
     refreshStatus()
 
+    -- Pasang listener START IN terlebih dahulu. Jangan menunggu MinigameRemote,
+    -- karena MinigameUIStarter bisa mengirim countdown segera setelah Enter.
+    local countdownBound = false
+    local function bindCountdownRemote()
+        if countdownBound or not MinigameUIStarter then return false end
+        countdownBound = true
+        local conn = MinigameUIStarter.OnClientEvent:Connect(function(text)
+            if not State.Running then return end
+            State.StartIn = tostring(text)
+            parseCountdown(text)
+            State.LastEvent = "MinigameUIStarter"
+            if State.ActionDone or not State.Started then
+                State.ActionDone = false
+                State.AwaitFadeIn = true
+            end
+            refreshStatus()
+        end)
+        table.insert(Connections, conn)
+        return true
+    end
+
+    while State.Running and not MinigameUIStarter do
+        resolveRemotes(1)
+        if not MinigameUIStarter then task.wait(0.25) end
+    end
+    if not State.Running then return end
+    bindCountdownRemote()
+
+    -- Setelah START IN sudah didengarkan, baru tunggu listener ronde/FadeIn.
     while State.Running and not MinigameRemote do
         resolveRemotes(1)
         if not MinigameRemote then task.wait(0.5) end
@@ -342,37 +373,9 @@ local function watchFadeInThenStartDelay()
         end
     end)
     table.insert(Connections, minigameConnection)
-
-    local function bindCountdownRemote()
-        if not MinigameUIStarter then return false end
-        local conn = MinigameUIStarter.OnClientEvent:Connect(function(text)
-            if not State.Running then return end
-            State.StartIn = tostring(text)
-            parseCountdown(text)
-            State.LastEvent = "MinigameUIStarter"
-            -- Countdown menandai persiapan ronde baru; aksi sebelumnya di-reset.
-            if State.ActionDone or not State.Started then
-                State.ActionDone = false
-                State.AwaitFadeIn = true
-            end
-            refreshStatus()
-        end)
-        table.insert(Connections, conn)
-        return true
-    end
-
-    if not bindCountdownRemote() then
-        task.spawn(function()
-            while State.Running and not MinigameUIStarter do
-                resolveRemotes(1)
-                if not MinigameUIStarter then task.wait(0.5) end
-            end
-            if State.Running then bindCountdownRemote() end
-        end)
-    end
 end
 
-local function parseCountdown(text)
+parseCountdown = function(text)
     local seconds = tostring(text):match("(%d+)%s*[Ss]econds")
     if seconds then
         State.Countdown = tostring(seconds) .. " detik"
