@@ -181,6 +181,34 @@ local StatusSection = StatusTab:Section({Title = "CDID Minigame Status", Box = t
 local StatusState = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "Status", Desc = "Berhenti"}) or nil
 local StatusRound = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "Ronde Saat Ini", Desc = "0"}) or nil
 local StatusStartIn = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "START IN: Menunggu MinigameUIStarter", Desc = "Menunggu MinigameUIStarter"}) or nil
+local StatusPoint = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "INFORMASI POINT", Desc = "Membaca point..."}) or nil
+
+local function readMinigamePoint()
+    local value = nil
+    pcall(function()
+        local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+        local boxShop = playerGui and playerGui:FindFirstChild("BoxShop")
+        local container = boxShop and boxShop:FindFirstChild("Container")
+        local box = container and container:FindFirstChild("Box")
+        local pointObject = box and box:FindFirstChild("MinigamePointFrame")
+        pointObject = pointObject and pointObject:FindFirstChild("MinigamePoint")
+        if pointObject then
+            if pointObject:IsA("TextLabel") or pointObject:IsA("TextButton") or pointObject:IsA("TextBox") then
+                value = pointObject.Text
+            else
+                local textValue = pointObject:FindFirstChild("Text")
+                local valueObject = pointObject:FindFirstChild("Value")
+                value = (textValue and textValue.Value) or (valueObject and valueObject.Value) or pointObject:GetAttribute("Value")
+            end
+        end
+    end)
+    return tostring(value or "Point belum terbaca")
+end
+
+local function refreshPointStatus()
+    local pointText = readMinigamePoint()
+    statusSet(StatusPoint, "INFORMASI POINT", pointText)
+end
 
 local function refreshStatus()
     local statusText
@@ -198,6 +226,7 @@ local function refreshStatus()
     statusSet(StatusState, "Status: " .. statusText, statusText)
     statusSet(StatusRound, "Ronde Saat Ini: " .. tostring(State.CurrentRound), tostring(State.CurrentRound))
     statusSet(StatusStartIn, "START IN: " .. tostring(State.StartIn or "Menunggu MinigameUIStarter"), tostring(State.StartIn or "Menunggu MinigameUIStarter"))
+    refreshPointStatus()
 end
 
 local function getHumanoid()
@@ -592,6 +621,13 @@ ControlSection:Paragraph({
     Title = "Syarat Mini Game",
     Desc = "Wajib 6 orang: 1 orang pilih Menang dan 5 orang pilih Kalah.",
 })
+
+task.spawn(function()
+    while true do
+        task.wait(0.5)
+        pcall(refreshPointStatus)
+    end
+end)
 
 refreshStatus()
 Notify("CDID Minigame", "GUI berhasil dimuat")
