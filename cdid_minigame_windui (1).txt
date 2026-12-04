@@ -134,6 +134,7 @@ local State = {
     Started = false,
     CurrentRound = 0,
     Countdown = "Belum ada countdown",
+    StartIn = "Menunggu MinigameUIStarter",
     LastEvent = "Belum ada event",
     ResultMode = "Menang",
     DismountCount = 0,
@@ -179,7 +180,7 @@ local StatusTab = Window:Tab({Title = "STATUS", Icon = "activity", Border = true
 local StatusSection = StatusTab:Section({Title = "CDID Minigame Status", Box = true, BoxBorder = true, Opened = true})
 local StatusState = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "Status", Desc = "Berhenti"}) or nil
 local StatusRound = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "Ronde Saat Ini", Desc = "0"}) or nil
-local StatusStartIn = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "START IN: Menunggu countdown", Desc = "Menunggu countdown"}) or nil
+local StatusStartIn = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "START IN: Menunggu MinigameUIStarter", Desc = "Menunggu MinigameUIStarter"}) or nil
 
 local function refreshStatus()
     local statusText
@@ -196,7 +197,7 @@ local function refreshStatus()
     end
     statusSet(StatusState, "Status: " .. statusText, statusText)
     statusSet(StatusRound, "Ronde Saat Ini: " .. tostring(State.CurrentRound), tostring(State.CurrentRound))
-    statusSet(StatusStartIn, "START IN: " .. tostring(State.Countdown or "Menunggu countdown"), tostring(State.Countdown or "Menunggu countdown"))
+    statusSet(StatusStartIn, "START IN: " .. tostring(State.StartIn or "Menunggu MinigameUIStarter"), tostring(State.StartIn or "Menunggu MinigameUIStarter"))
 end
 
 local function getHumanoid()
@@ -346,6 +347,7 @@ local function watchFadeInThenStartDelay()
         if not MinigameUIStarter then return false end
         local conn = MinigameUIStarter.OnClientEvent:Connect(function(text)
             if not State.Running then return end
+            State.StartIn = tostring(text)
             parseCountdown(text)
             State.LastEvent = "MinigameUIStarter"
             -- Countdown menandai persiapan ronde baru; aksi sebelumnya di-reset.
@@ -416,6 +418,7 @@ local function bindListeners()
     if MinigameUIStarter then
         table.insert(Connections, MinigameUIStarter.OnClientEvent:Connect(function(text)
             if not State.Running then return end
+            State.StartIn = tostring(text)
             State.LastEvent = "MinigameUIStarter"
             parseCountdown(text)
             refreshStatus()
@@ -533,6 +536,7 @@ StartToggle = ControlSection:Toggle({
             State.Restarting = false
             State.CurrentRound = 0
             State.Countdown = "Menunggu MinigameUIStarter"
+            State.StartIn = "Menunggu MinigameUIStarter"
             State.LastEvent = "Mencari remote CDID"
             refreshStatus()
             resolveRemotes(2)
