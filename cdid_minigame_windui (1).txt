@@ -58,6 +58,15 @@ local Window = WindUI:CreateWindow({
     Acrylic = true,
     HideSearchBar = false,
     ScrollBarEnabled = true,
+    -- Tombol ini tetap terlihat setelah window diminimalkan, termasuk di HP.
+    OpenButton = {
+        Enabled = true,
+        OnlyMobile = false,
+        Title = "BUKA CDID",
+        Draggable = true,
+        CornerRadius = UDim.new(1, 0),
+        StrokeThickness = 2,
+    },
 })
 
 local function Notify(title, content)
@@ -533,6 +542,16 @@ StartToggle = ControlSection:Toggle({
     end,
 })
 
+-- Penjelasan ditempatkan langsung di bawah toggle Start.
+ControlSection:Paragraph({
+    Title = "WAJIB 6 PEMAIN",
+    Content = "1 ORANG PILIH MENANG + 5 ORANG PILIH KALAH",
+})
+ControlSection:Paragraph({
+    Title = "KOMPOSISI HARUS TERPENUHI",
+    Content = "Mini game hanya berjalan jika total 6 orang sudah lengkap.",
+})
+
 local BuyAvanzaDebounce = false
 ControlSection:Button({
     Title = "One Tap Only - Buy Avanza",
@@ -561,10 +580,6 @@ ControlSection:Button({
     end,
 })
 
-ControlSection:Paragraph({
-    Title = "Syarat Mini Game",
-    Content = "Wajib 6 orang: 1 orang pilih Menang dan 5 orang pilih Kalah. Komposisi ini harus terpenuhi agar alur mini game berjalan.",
-})
 ControlSection:Paragraph({Title = "Kendaraan Enter", Content = "2021Avanza15CVT"})
 ControlSection:Paragraph({Title = "Urutan", Content = "Enter sekali → tunggu mulai → delay 3 detik → aksi sesuai pilihan"})
 
