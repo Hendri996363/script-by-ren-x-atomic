@@ -1,6 +1,6 @@
 -- CDID MINIGAME WINDUI
 -- Standalone script: tidak mengubah DDS atau REN X SHADOW.
--- Alur: Enter sekali -> baca countdown -> mulai saat FadeOut -> baca ronde.
+-- Alur: Enter sekali -> baca countdown -> UPDATE_NOTIFICATION ROUND X STARTED -> baca ronde.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -143,7 +143,7 @@ local StatusEvent = type(StatusSection.Paragraph) == "function" and StatusSectio
 local StatusDismount = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "Forced Dismount", Content = "0"}) or nil
 
 local function refreshStatus()
-    statusSet(StatusState, "State", State.Running and (State.Started and "Running" or "Waiting for FadeOut") or "Stopped")
+    statusSet(StatusState, "State", State.Running and (State.Started and "Running" or "Waiting for ROUND STARTED") or "Stopped")
     statusSet(StatusRound, "Ronde Saat Ini", tostring(State.CurrentRound))
     statusSet(StatusCountdown, "Countdown", tostring(State.Countdown))
     statusSet(StatusEvent, "Event Terakhir", tostring(State.LastEvent))
@@ -155,7 +155,7 @@ local function getHumanoid()
     return character and character:FindFirstChildOfClass("Humanoid")
 end
 
-local function forceDismount()
+local function forceDismount(silent)
     local humanoid = getHumanoid()
     if not humanoid then return false end
     local seat = humanoid.SeatPart
@@ -174,8 +174,26 @@ local function forceDismount()
     State.DismountCount += 1
     State.LastEvent = "Kalah: dipaksa turun dari kendaraan"
     refreshStatus()
-    Notify("CDID Minigame", "Mode kalah aktif: turun dari kendaraan")
+    if not silent then
+        Notify("CDID Minigame", "Mode kalah aktif: turun dari kendaraan")
+    end
     return true
+end
+
+local function forceDismountRepeated()
+    local didDismount = false
+    for _ = 1, 6 do
+        if not State.Running then break end
+        local hum = getHumanoid()
+        if not hum or not hum.SeatPart then
+            if didDismount then break end
+        end
+        if forceDismount(true) then didDismount = true end
+        task.wait(0.12)
+    end
+    if didDismount then
+        Notify("CDID Minigame", "Mode kalah: dipaksa turun saat ronde dimulai")
+    end
 end
 
 local function parseCountdown(text)
@@ -199,14 +217,20 @@ local function bindListeners()
         State.LastEvent = eventName
         if eventName == "UPDATE_ROUND" then
             State.CurrentRound = tonumber(value) or State.CurrentRound
-        elseif eventName == "FadeOut" then
-            State.Started = true
-            if State.ResultMode == "Kalah" then
-                task.defer(forceDismount)
+        elseif eventName == "UPDATE_NOTIFICATION" then
+            local notification = tostring(value or "")
+            local round = notification:match("[Rr][Oo][Uu][Nn][Dd]%s*(%d+)%s*[Ss][Tt][Aa][Rr][Tt][Ee][Dd]")
+            if round then
+                State.CurrentRound = tonumber(round) or State.CurrentRound
+                State.Started = true
+                State.Countdown = "Ronde " .. tostring(State.CurrentRound) .. " dimulai"
+                if State.ResultMode == "Kalah" then
+                    task.spawn(forceDismountRepeated)
+                end
             end
         elseif eventName == "FadeIn" then
-            State.Started = false
-            State.Countdown = "Ronde selesai / menunggu ronde berikutnya"
+            -- FadeIn hanya dicatat; bukan trigger mulai ronde.
+            State.Countdown = "Menunggu notifikasi ronde berikutnya"
         end
         refreshStatus()
         end))
@@ -280,7 +304,7 @@ local ControlSection = ControlTab:Section({Title = "CDID Minigame Control", Box 
 
 ControlSection:Dropdown({
     Title = "Pilih Hasil",
-    Content = "Menang tidak melakukan apa-apa; Kalah memaksa turun saat FadeOut.",
+    Content = "Menang tidak melakukan apa-apa; Kalah turun saat UPDATE_NOTIFICATION ROUND X STARTED.",
     Values = {"Menang", "Kalah"},
     Value = "Menang",
     Callback = function(value)
@@ -322,10 +346,10 @@ StartToggle = ControlSection:Toggle({
 })
 
 ControlSection:Paragraph({Title = "Kendaraan Enter", Content = "2021Avanza15CVT"})
-ControlSection:Paragraph({Title = "Urutan", Content = "Enter sekali → countdown → FadeOut → baca ronde"})
+ControlSection:Paragraph({Title = "Urutan", Content = "Enter sekali → countdown → UPDATE_NOTIFICATION ROUND X STARTED → baca ronde"})
 
 local InfoSection = StatusTab:Section({Title = "Mode Aktif", Box = true, BoxBorder = true, Opened = true})
-InfoSection:Paragraph({Title = "Pilihan", Content = "Menang: diam | Kalah: force dismount saat FadeOut"})
+InfoSection:Paragraph({Title = "Pilihan", Content = "Menang: diam | Kalah: force dismount saat ronde dimulai"})
 
 refreshStatus()
 Notify("CDID Minigame", "GUI berhasil dimuat")
