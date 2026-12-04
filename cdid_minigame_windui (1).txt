@@ -115,9 +115,11 @@ local State = {
     DelaySeconds = 20,
     AwaitFadeIn = false,
     ActionDone = false,
+    MaxRounds = 5,
 }
 
 local Connections = {}
+local restartCycle
 local function disconnectAll()
     for i, conn in ipairs(Connections) do
         pcall(function() conn:Disconnect() end)
@@ -243,12 +245,18 @@ local function runAfterFadeInDelay()
         refreshStatus()
         Notify("CDID Minigame", "Mode Menang: tidak melakukan apa-apa")
     end
+    if State.CurrentRound >= State.MaxRounds and State.Running and restartCycle then
+        State.LastEvent = "5 ronde selesai; mengulang dari Enter"
+        State.Countdown = "Restart cycle"
+        refreshStatus()
+        task.spawn(restartCycle)
+    end
 end
 
 local function watchFadeInThenStartDelay()
     State.AwaitFadeIn = true
-    State.LastEvent = "Menunggu Minigame FadeIn"
-    State.Countdown = "Menunggu FadeIn"
+    State.LastEvent = "Menunggu countdown / FadeIn"
+    State.Countdown = "Menunggu MinigameUIStarter"
     refreshStatus()
 
     while State.Running and not MinigameRemote do
@@ -257,18 +265,58 @@ local function watchFadeInThenStartDelay()
     end
     if not State.Running or not MinigameRemote then return end
 
-    local connection
-    connection = MinigameRemote.OnClientEvent:Connect(function(action)
-        if not State.Running or not State.AwaitFadeIn then return end
-        if tostring(action) ~= "FadeIn" or State.ActionDone then return end
-        State.AwaitFadeIn = false
-        State.Started = true
-        State.LastEvent = "FadeIn diterima; memulai delay"
-        State.Countdown = "Delay 20 detik dimulai"
-        refreshStatus()
-        task.spawn(runAfterFadeInDelay)
+    local minigameConnection
+    minigameConnection = MinigameRemote.OnClientEvent:Connect(function(action, value)
+        if not State.Running then return end
+        local eventName = tostring(action)
+        State.LastEvent = eventName
+
+        if eventName == "UPDATE_ROUND" then
+            State.CurrentRound = tonumber(value) or State.CurrentRound
+            State.ActionDone = false
+            State.AwaitFadeIn = true
+            State.Started = false
+            State.Countdown = "Ronde " .. tostring(State.CurrentRound) .. "; menunggu FadeIn"
+            refreshStatus()
+        elseif eventName == "FadeIn" then
+            if State.AwaitFadeIn and not State.ActionDone then
+                State.AwaitFadeIn = false
+                State.Started = true
+                State.LastEvent = "FadeIn ronde " .. tostring(State.CurrentRound) .. "; delay dimulai"
+                State.Countdown = "Delay 20 detik dimulai"
+                refreshStatus()
+                task.spawn(runAfterFadeInDelay)
+            end
+        end
     end)
-    table.insert(Connections, connection)
+    table.insert(Connections, minigameConnection)
+
+    local function bindCountdownRemote()
+        if not MinigameUIStarter then return false end
+        local conn = MinigameUIStarter.OnClientEvent:Connect(function(text)
+            if not State.Running then return end
+            parseCountdown(text)
+            State.LastEvent = "MinigameUIStarter"
+            -- Countdown menandai persiapan ronde baru; aksi sebelumnya di-reset.
+            if State.ActionDone or not State.Started then
+                State.ActionDone = false
+                State.AwaitFadeIn = true
+            end
+            refreshStatus()
+        end)
+        table.insert(Connections, conn)
+        return true
+    end
+
+    if not bindCountdownRemote() then
+        task.spawn(function()
+            while State.Running and not MinigameUIStarter do
+                resolveRemotes(1)
+                if not MinigameUIStarter then task.wait(0.5) end
+            end
+            if State.Running then bindCountdownRemote() end
+        end)
+    end
 end
 
 local function parseCountdown(text)
@@ -365,6 +413,21 @@ local function startEnterRetry()
     end)
 end
 
+restartCycle = function()
+    task.wait(1)
+    if not State.Running then return end
+    disconnectAll()
+    State.EnterSent = false
+    State.Started = false
+    State.AwaitFadeIn = false
+    State.ActionDone = false
+    State.CurrentRound = 0
+    State.Countdown = "Memulai siklus baru"
+    State.LastEvent = "Restart: mencari Enter"
+    refreshStatus()
+    startEnterRetry()
+end
+
 local ControlTab = Window:Tab({Title = "MINIGAME", Icon = "gamepad-2", Border = true})
 local ControlSection = ControlTab:Section({Title = "CDID Minigame Control", Box = true, BoxBorder = true, Opened = true})
 
@@ -429,7 +492,8 @@ ControlSection:Paragraph({Title = "Kendaraan Enter", Content = "2021Avanza15CVT"
 ControlSection:Paragraph({Title = "Urutan", Content = "Enter sekali → tunggu FadeIn → delay 20 detik → Space/force dismount bila Kalah"})
 
 local InfoSection = StatusTab:Section({Title = "Mode Aktif", Box = true, BoxBorder = true, Opened = true})
-InfoSection:Paragraph({Title = "Pilihan", Content = "Menang: diam | Kalah: force dismount saat ronde dimulai"})
+InfoSection:Paragraph({Title = "Siklus", Content = "5 ronde selesai → Enter dikirim ulang dan alur dimulai dari awal"})
+InfoSection:Paragraph({Title = "Pilihan", Content = "Menang: diam | Kalah: force dismount setelah FadeIn + delay"})
 
 refreshStatus()
 Notify("CDID Minigame", "GUI berhasil dimuat")
