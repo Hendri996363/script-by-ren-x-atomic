@@ -155,13 +155,22 @@ end
 
 local function statusSet(item, title, content)
     if not item then return end
-    for _, method in ipairs({"Set", "SetDesc", "SetContent", "Update", "Refresh"}) do
+    -- Beberapa build WindUI hanya merender Title; update Title secara langsung.
+    for _, method in ipairs({"SetTitle", "SetName"}) do
+        local fn
+        pcall(function() fn = item[method] end)
+        if type(fn) == "function" then pcall(fn, item, title) end
+    end
+    for _, method in ipairs({"SetDesc", "SetContent"}) do
+        local fn
+        pcall(function() fn = item[method] end)
+        if type(fn) == "function" then pcall(fn, item, content) end
+    end
+    for _, method in ipairs({"Set", "Update", "Refresh"}) do
         local fn
         pcall(function() fn = item[method] end)
         if type(fn) == "function" then
-            if pcall(fn, item, {Title = title, Content = content}) or pcall(fn, item, content) then
-                return
-            end
+            if pcall(fn, item, {Title = title, Desc = content, Content = content}) then return end
         end
     end
 end
@@ -170,6 +179,7 @@ local StatusTab = Window:Tab({Title = "STATUS", Icon = "activity", Border = true
 local StatusSection = StatusTab:Section({Title = "CDID Minigame Status", Box = true, BoxBorder = true, Opened = true})
 local StatusState = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "Status", Desc = "Berhenti"}) or nil
 local StatusRound = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "Ronde Saat Ini", Desc = "0"}) or nil
+local StatusStartIn = type(StatusSection.Paragraph) == "function" and StatusSection:Paragraph({Title = "START IN: Menunggu countdown", Desc = "Menunggu countdown"}) or nil
 
 local function refreshStatus()
     local statusText
@@ -184,8 +194,9 @@ local function refreshStatus()
     else
         statusText = "Menyiapkan permainan"
     end
-    statusSet(StatusState, "Status", statusText)
-    statusSet(StatusRound, "Ronde Saat Ini", tostring(State.CurrentRound))
+    statusSet(StatusState, "Status: " .. statusText, statusText)
+    statusSet(StatusRound, "Ronde Saat Ini: " .. tostring(State.CurrentRound), tostring(State.CurrentRound))
+    statusSet(StatusStartIn, "START IN: " .. tostring(State.Countdown or "Menunggu countdown"), tostring(State.Countdown or "Menunggu countdown"))
 end
 
 local function getHumanoid()
@@ -323,7 +334,7 @@ local function watchFadeInThenStartDelay()
                 State.AwaitFadeIn = false
                 State.Started = true
                 State.LastEvent = "FadeIn ronde " .. tostring(State.CurrentRound) .. "; delay dimulai"
-                State.Countdown = "Delay 20 detik dimulai"
+                State.Countdown = "Delay " .. tostring(State.DelaySeconds) .. " detik dimulai"
                 refreshStatus()
                 task.spawn(runAfterFadeInDelay)
             end
@@ -540,16 +551,6 @@ StartToggle = ControlSection:Toggle({
             Notify("CDID Minigame", "Dihentikan; Enter akan dikirim lagi saat start berikutnya")
         end
     end,
-})
-
--- Penjelasan ditempatkan langsung di bawah toggle Start.
-ControlSection:Paragraph({
-    Title = "WAJIB 6 PEMAIN",
-    Desc = "1 ORANG PILIH MENANG + 5 ORANG PILIH KALAH",
-})
-ControlSection:Paragraph({
-    Title = "KOMPOSISI HARUS TERPENUHI",
-    Desc = "Mini game hanya berjalan jika total 6 orang sudah lengkap.",
 })
 
 local BuyAvanzaDebounce = false
